@@ -1,0 +1,9 @@
+# JDBC 접속 정보 (db.properties로 복사해서 사용, 커밋되지 않음)
+url=jdbc:tibero:thin:@HOST:PORT:SID
+username=USER
+password=CHANGE_ME
+# 다른 DB면 드라이버 클래스만 바꾸면 됩니다 (예: oracle.jdbc.OracleDriver)
+driver=com.tmax.tibero.jdbc.TbDriver
+sql.file=모니터링쿼리.SQL
+interval.seconds=300
+title=인터페이스 실적 모니터링
