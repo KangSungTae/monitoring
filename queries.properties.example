@@ -1,0 +1,9 @@
+# SQL 목록 예시. 'SQL 관리' 탭에서 편집하면 queries.properties 로 저장된다 (커밋되지 않음).
+# 이 파일을 queries.properties 로 복사해 시작할 수도 있다. 파일이 없으면 최초 실행 시 sql.file 로 자동 생성된다.
+ids=1,2
+q.1.name=인터페이스 실적
+q.1.minutes=5
+q.1.sql=SELECT A.REG_DT, A.IF_TYPE, A.STATUS FROM IF_RESULT A WHERE TO_CHAR(A.REG_DT, 'YYMMDD') = '240101' ORDER BY A.REG_DT DESC
+q.2.name=라인 상태
+q.2.minutes=10
+q.2.sql=SELECT A.REG_DT, A.STATUS FROM IF_LINE A WHERE TO_CHAR(A.REG_DT, 'YYMMDD') = '240101'
