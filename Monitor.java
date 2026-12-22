@@ -109,7 +109,7 @@ public class Monitor {
     // ---------------------------------------------------------------- 화면
 
     void show() {
-        JFrame frame = new JFrame("WCS-WMS 인터페이스 모니터링");
+        JFrame frame = new JFrame(config.getProperty("title", "실적 모니터링"));
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         tabs = new JTabbedPane();
         tabs.addTab("SQL 관리", new ManagePanel());
@@ -136,9 +136,9 @@ public class Monitor {
         String sql = sqlText.replace("\uFEFF", "").trim().replaceAll(";\\s*$", "");
         sql = DATE_COND.matcher(sql).replaceAll("$1" + date + "$2");
 
-        Class.forName("com.tmax.tibero.jdbc.TbDriver");
+        Class.forName(config.getProperty("driver", "com.tmax.tibero.jdbc.TbDriver").trim());
         DriverManager.setLoginTimeout(10);
-        // log4jdbc 는 로깅용 래퍼이므로 제거하고 Tibero 드라이버로 직접 접속한다.
+        // log4jdbc 는 로깅용 래퍼이므로 제거하고 실제 드라이버로 직접 접속한다.
         String url = config.getProperty("url").trim().replace("jdbc:log4jdbc:", "jdbc:");
 
         try (Connection con = DriverManager.getConnection(

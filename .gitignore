@@ -3,3 +3,5 @@ out/
 *.class
 lib/*.jar
 queries.properties
+tibero-jdbc/
+log4j/
