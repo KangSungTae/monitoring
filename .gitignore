@@ -5,3 +5,4 @@ lib/*.jar
 queries.properties
 tibero-jdbc/
 log4j/
+orders.properties

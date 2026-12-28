@@ -123,8 +123,13 @@ public class Monitor {
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         tabs = new JTabbedPane();
         tabs.addTab("SQL 관리", new ManagePanel());
-        OrderPanel order = new OrderPanel(config);
-        tabs.addTab("주문생성하기", order);
+        OrderPanel order = null;
+        try {
+            order = new OrderPanel(config, OrderPanel.loadSettings());
+            tabs.addTab("주문생성하기", order);
+        } catch (IOException | IllegalStateException ex) {   // 설정이 없어도 조회 기능은 그대로 쓴다
+            tabs.addTab("주문생성하기", new JLabel("  주문 설정(" + OrderPanel.SETTINGS_FILE + ")을 읽지 못했습니다: " + ex.getMessage()));
+        }
         for (Def d : defs) addPanel(d);
         frame.add(dbHeader(order), BorderLayout.NORTH);
         frame.add(tabs);
@@ -155,14 +160,14 @@ public class Monitor {
         JComboBox<String> box = new JComboBox<>(dbs.keySet().toArray(new String[0]));
         if (dbs.containsKey("개발")) box.setSelectedItem("개발");
         JLabel url = new JLabel(config.getProperty("url"));
-        order.useDb((String) box.getSelectedItem(), config);
+        if (order != null) order.useDb((String) box.getSelectedItem(), config);
         box.addActionListener(e -> {
             String name = (String) box.getSelectedItem();
             Properties selected = dbs.get(name);
             if (selected == config) return;
             config = selected;
             url.setText(config.getProperty("url"));
-            order.useDb(name, config);
+            if (order != null) order.useDb(name, config);
             for (QueryPanel qp : panels.values()) qp.dbChanged();
         });
         JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
@@ -342,41 +347,50 @@ public class Monitor {
 
     /** 입고예정/출고 주문을 M/D 테이블에 만들고, 만든 WRK_ID 를 연계 서버로 전송한다. */
     static final class OrderPanel extends JPanel {
-        /** 6자리 센터코드 -> {REPPART_CD, CST_NM}. 샘플 쿼리의 OWNER/ISSPART 가 맞는 센터만 등록. */
-        static final Map<String, String[]> CENTERS = Map.of(
-                "000003", new String[] {"V0000003", "센터C"},
-                "000002", new String[] {"V0000002", "센터B"});
-        /** 출고의 출발·도착: 6자리 센터코드 -> {거래처코드, 거래처명} */
-        static final Map<String, String[]> CENTER_CODES = Map.of(
-                "000001", new String[] {"V0000001", "센터A"},
-                "000002", new String[] {"V0000002", "센터B"},
-                "000003", new String[] {"V0000003", "센터C"});
-        static final Map<String, String> SERVERS = Map.of(
-                "DEV", "https://dev.example.com",
-                "TEST", "https://test.example.com");
-        static final String API_PATH = "/api/order/interface.api";
+        static final String SETTINGS_FILE = "orders.properties";
+
+        /** orders.properties: 테이블/SQL, 센터·거래처 코드, 서버 주소 등 현장마다 다른 값 (커밋하지 않음) */
+        static Properties loadSettings() throws IOException {
+            Properties s = new Properties();
+            try (Reader in = Files.newBufferedReader(Paths.get(SETTINGS_FILE), StandardCharsets.UTF_8)) { s.load(in); }
+            return s;
+        }
+
+        static String need(Properties s, String key) {
+            String value = s.getProperty(key, "").trim();
+            if (value.isEmpty()) throw new IllegalStateException(SETTINGS_FILE + " 에 " + key + " 항목이 없습니다.");
+            return value;
+        }
+
+        private final Properties settings;
+        private final List<String> centers;   // 콤보 순서의 센터코드
 
         private Properties config;
         private final JRadioButton inbound = new JRadioButton("입고", true);
         private final JRadioButton outbound = new JRadioButton("출고");
-        private final JComboBox<String> centerBox = new JComboBox<>(new String[] {
-                "000001 센터A", "000002 센터B", "000003 센터C"});
+        private final JComboBox<String> centerBox = new JComboBox<>();
         private final JTextField itemField = new JTextField(16);
         private final JTextField qtyField = new JTextField(16);
         private final JTextField prodDateField = new JTextField(16);
-        private final JComboBox<String> toBox = new JComboBox<>(new String[] {
-                "000001 센터A", "000002 센터B", "000003 센터C"});
+        private final JComboBox<String> toBox = new JComboBox<>();
         private final JTextField outDateField = new JTextField(16);
         private final JButton createButton = new JButton("주문 생성");
-        private final JComboBox<String> serverBox = new JComboBox<>(new String[] {"DEV", "TEST"});
+        private final JComboBox<String> serverBox = new JComboBox<>();
         private final JComboBox<String> sendKindBox = new JComboBox<>(new String[] {"입고", "출고"});
         private final JTextField wrkIdField = new JTextField(22);
         private final JButton sendButton = new JButton("전송하기");
         private final JTextArea log = new JTextArea();
 
-        OrderPanel(Properties config) {
+        OrderPanel(Properties config, Properties settings) {
             super(new BorderLayout(0, 8));
             this.config = config;
+            this.settings = settings;
+            centers = List.of(need(settings, "centers").split("\\s*,\\s*"));
+            for (String code : centers) {
+                centerBox.addItem(need(settings, "center." + code + ".label"));
+                toBox.addItem(need(settings, "center." + code + ".label"));
+            }
+            for (String server : need(settings, "servers").split("\\s*,\\s*")) serverBox.addItem(server);
             setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
             ButtonGroup group = new ButtonGroup();
@@ -387,8 +401,8 @@ public class Monitor {
             kind.add(Box.createHorizontalStrut(12));
             kind.add(roomy(outbound));
 
-            centerBox.setSelectedIndex(2);   // 기본 출발: 센터C
-            toBox.setSelectedIndex(1);       // 기본 도착: 센터B
+            centerBox.setSelectedIndex(Math.max(0, centers.indexOf(settings.getProperty("center.default.from"))));
+            toBox.setSelectedIndex(Math.max(0, centers.indexOf(settings.getProperty("center.default.to"))));
             outDateField.setText(LocalDate.now().plusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE));
             inbound.addActionListener(e -> kindChanged());
             outbound.addActionListener(e -> kindChanged());
@@ -430,7 +444,7 @@ public class Monitor {
         void useDb(String name, Properties db) {
             config = db;
             wrkIdField.setText("");
-            serverBox.setSelectedItem(name.equals("개발") ? "DEV" : "TEST");
+            serverBox.setSelectedItem(settings.getProperty(name.equals("개발") ? "server.default.dev" : "server.default.test"));
             say("DB 선택: " + name);
         }
 
@@ -488,8 +502,8 @@ public class Monitor {
         }
 
         private boolean validInput(boolean out, String center, String to, String item, String qty, String date) {
-            if (!out && !CENTERS.containsKey(center))
-                return reject("센터A 입고는 소유자·발행처 샘플 값이 없어 아직 생성할 수 없습니다.", centerBox);
+            if (!out && settings.getProperty("center." + center + ".inboundName") == null)
+                return reject("이 센터는 입고 설정(inboundName)이 없어 아직 생성할 수 없습니다.", centerBox);
             if (out && center.equals(to)) return reject("출발 센터와 도착 센터가 같습니다.", toBox);
             if (item.isEmpty()) return reject("상품코드를 입력하세요.", itemField);
             if (!qty.matches("[1-9]\\d{0,8}")) return reject("주문수량은 1 이상의 숫자로 입력하세요.", qtyField);
@@ -503,8 +517,8 @@ public class Monitor {
         private void onCreate() {
             boolean out = outbound.isSelected();
             String kind = out ? "출고" : "입고";
-            String center = ((String) centerBox.getSelectedItem()).substring(0, 6);
-            String to = ((String) toBox.getSelectedItem()).substring(0, 6);
+            String center = centers.get(centerBox.getSelectedIndex());
+            String to = centers.get(toBox.getSelectedIndex());
             String item = itemField.getText().trim();
             String qty = qtyField.getText().trim();
             String date = (out ? outDateField : prodDateField).getText().trim();   // 출고일자 또는 제조일자
@@ -513,11 +527,11 @@ public class Monitor {
 
             createButton.setEnabled(false);
             run(() -> {
-                try (Connection con = connect(db)) { return boxEaQty(con, center, item, out); }
+                try (Connection con = connect(db)) { return boxEaQty(settings, con, center, item, out); }
             }, eaQty -> {
                 BigDecimal eaTotal = eaQty.multiply(new BigDecimal(qty));
-                String route = out ? "FROM " + center + " " + CENTER_CODES.get(center)[1] + "\nTO " + to + " " + CENTER_CODES.get(to)[1]
-                        : "센터 " + center + " " + CENTERS.get(center)[1];
+                String route = out ? "FROM " + center + " " + need(settings, "center." + center + ".name") + "\nTO " + to + " " + need(settings, "center." + to + ".name")
+                        : "센터 " + center + " " + need(settings, "center." + center + ".inboundName");
                 String summary = route + "\n상품 " + item
                         + "\n수량 " + qty + " BOX x " + eaQty.toPlainString() + " = " + eaTotal.toPlainString() + " EA"
                         + "\n" + (out ? "출고일자 " : "제조일자 ") + date;
@@ -530,8 +544,8 @@ public class Monitor {
                 }
                 run(() -> {
                     try (Connection con = connect(db)) {
-                        return out ? insertOutbound(con, center, to, item, new BigDecimal(qty), eaTotal, date)
-                                : insertInbound(con, center, item, new BigDecimal(qty), eaTotal, date);
+                        return out ? insertOutbound(settings, con, center, to, item, new BigDecimal(qty), eaTotal, date)
+                                : insertInbound(settings, con, center, item, new BigDecimal(qty), eaTotal, date);
                     }
                 }, order -> {
                     if (db == config) {   // 그 사이 DB 를 바꿨으면 채우지 않는다
@@ -551,9 +565,9 @@ public class Monitor {
             String kind = (String) sendKindBox.getSelectedItem();
             String wrkId = wrkIdField.getText().trim();
             if (!wrkId.matches("[0-9A-Za-z]{1,50}")) { reject("전송할 WRK_ID 를 입력하세요.", wrkIdField); return; }
-            String url = SERVERS.get(server) + API_PATH;
+            String url = need(settings, "server." + server) + need(settings, "api.path");
             sendButton.setEnabled(false);
-            String body = requestBody(wrkId, kind.equals("출고"));
+            String body = requestBody(settings, wrkId, kind.equals("출고"));
             say(server + " " + kind + " 전송 중  " + body);
             run(() -> post(url, body), response -> {
                 say(server + " 응답  " + response);
@@ -580,10 +594,9 @@ public class Monitor {
             }.execute();
         }
 
-        /** 입고는 IO_DVSN_CD 01 / IF-IN, 출고는 02 / IF-OUT */
-        static String requestBody(String wrkId, boolean out) {
-            return "{\"HEADER\": {}, \"BODY\": {\"COMPANY_CD\": \"0000000\", \"IO_DVSN_CD\": \"" + (out ? "02" : "01") + "\", "
-                    + "\"IFID\": \"" + (out ? "IF-OUT" : "IF-IN") + "\", \"WRK_ID\": \"" + wrkId + "\"}}";
+        /** orders.properties 의 send.body.in / send.body.out 에 WRK_ID 를 넣는다. */
+        static String requestBody(Properties s, String wrkId, boolean out) {
+            return need(s, out ? "send.body.out" : "send.body.in").replace("${WRK_ID}", wrkId);
         }
 
         static String post(String url, String body) throws IOException {
@@ -608,10 +621,8 @@ public class Monitor {
         }
 
         /** 상품 1BOX 의 EA 수량. ISSCNV_QTY = 주문수량(BOX) x 이 값. center 는 6자리 LGIST_CENT_CD. */
-        static BigDecimal boxEaQty(Connection con, String center, String item, boolean out) throws SQLException {
-            String sql = "SELECT EA_QTY FROM MDSCHEMA.TB_PRODUCT_UNIT"
-                    + " WHERE LGIST_CENT_CD = ? AND PROD_CD = ? AND PROD_UCD = 'BOX'"
-                    + (out ? " AND DAT_ST_CD = '01' AND COMPANY_CD = '0000000'" : "");   // 출고 샘플 쿼리의 추가 조건
+        static BigDecimal boxEaQty(Properties s, Connection con, String center, String item, boolean out) throws SQLException {
+            String sql = need(s, out ? "sql.eaQty.out" : "sql.eaQty.in");
             try (PreparedStatement ps = con.prepareStatement(sql)) {
                 ps.setQueryTimeout(60);
                 ps.setString(1, center);
@@ -635,9 +646,8 @@ public class Monitor {
          * 입고 M, D 테이블 어디에도 없는 WRK_ID 를 만든다.
          * 주문 1건에 한 번만 호출해 M 과 D 에 같은 값을 넣는다. IF_GLBID 는 행마다 newId() 로 따로 만든다.
          */
-        static String newInboundWrkId(Connection con) throws SQLException {
-            String sql = "SELECT (SELECT COUNT(*) FROM IFSCHEMA.TIF_INBOUND_M WHERE WRK_ID = ?)"
-                    + " + (SELECT COUNT(*) FROM IFSCHEMA.TIF_INBOUND_D WHERE WRK_ID = ?) FROM DUAL";
+        static String newInboundWrkId(Properties s, Connection con) throws SQLException {
+            String sql = need(s, "sql.in.countWrkId");
             try (PreparedStatement ps = con.prepareStatement(sql)) {
                 ps.setQueryTimeout(60);
                 for (int attempt = 0; attempt < 10; attempt++) {
@@ -653,18 +663,17 @@ public class Monitor {
             throw new SQLException("WRK_ID 채번에 실패했습니다. 다시 시도하세요.");
         }
 
-        /** 입고 ISS_NO 앞 10자리: yyMMdd + 공장코드 F00 + 주야구분(10~18시 A, 18~02시 B, 02~10시 C) */
-        static String issNoPrefix(LocalDateTime time) {
+        /** 입고 ISS_NO 앞 10자리: yyMMdd + 공장코드(issno.plant) + 주야구분(10~18시 A, 18~02시 B, 02~10시 C) */
+        static String issNoPrefix(Properties s, LocalDateTime time) {
             int hour = time.getHour();
             String shift = hour >= 10 && hour < 18 ? "A" : hour >= 2 && hour < 10 ? "C" : "B";
-            return time.format(YYMMDD) + "F00" + shift;
+            return time.format(YYMMDD) + need(s, "issno.plant") + shift;
         }
 
         /** 앞 10자리가 같은 ISS_NO 중 가장 큰 생산SEQ 다음 번호(00001 부터)를 붙인다. */
-        static String newInboundIssNo(Connection con, LocalDateTime time) throws SQLException {
-            String prefix = issNoPrefix(time);
-            String sql = "SELECT ISS_NO FROM IFSCHEMA.TIF_INBOUND_M WHERE ISS_NO LIKE ?"
-                    + " UNION ALL SELECT ISS_NO FROM IFSCHEMA.TIF_INBOUND_D WHERE ISS_NO LIKE ?";
+        static String newInboundIssNo(Properties s, Connection con, LocalDateTime time) throws SQLException {
+            String prefix = issNoPrefix(s, time);
+            String sql = need(s, "sql.in.issNo");
             int max = 0;
             try (PreparedStatement ps = con.prepareStatement(sql)) {
                 ps.setQueryTimeout(60);
@@ -683,32 +692,19 @@ public class Monitor {
         }
 
         /** M 1건과 D 1건을 한 트랜잭션으로 넣는다. 입고예정일은 오늘. */
-        static Order insertInbound(Connection con, String center, String item, BigDecimal boxQty,
+        static Order insertInbound(Properties s, Connection con, String center, String item, BigDecimal boxQty,
                                    BigDecimal eaQty, String prodDate) throws SQLException {
-            String[] c = CENTERS.get(center);
+            String partner = need(s, "center." + center + ".partner");
+            String partnerName = need(s, "center." + center + ".inboundName");
             String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
             con.setAutoCommit(false);
             try {
-                String wrkId = newInboundWrkId(con);
-                String issNo = newInboundIssNo(con, LocalDateTime.now());
-                execute(con, "INSERT INTO IFSCHEMA.TIF_INBOUND_M"
-                        + " (IF_GLBID, WRK_ID, IF_PROC_REQ_CD, IF_PROC_CD, REPPART_CD, OWNER_ID, ISSPART_CD,"
-                        + " ISS_DATE, ISS_NO, CST_NM, PA_TYP, EDIT_DATE, DAT_ST_CD,"
-                        + " REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP,"
-                        + " IF_TRSF_CD, IF_LGCY_PROC_CD)"
-                        + " VALUES (?, ?, '02', 'R', ?, 'OWNER1', 'ISSUER01', ?, ?, ?, 'PA01', ?, '01',"
-                        + " 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'R', 'R')",
-                        new BigDecimal(newId()), wrkId, c[0], today, issNo, c[1], today);
-                execute(con, "INSERT INTO IFSCHEMA.TIF_INBOUND_D"
-                        + " (IF_GLBID, WRK_ID, IF_PROC_REQ_CD, IF_PROC_CD, REPPART_CD, OWNER_ID, ISSPART_CD,"
-                        + " ISS_DATE, ISS_NO, ISS_SEQ, ITEM_CD, ITM_SHP_TYP, ITM_QLT_TYP, ISS_QTY, ISSCNV_QTY,"
-                        + " USE_UNIT, PA_UNIT_PRICE, EDIT_DATE, PRODN_DE, DAT_ST_CD,"
-                        + " REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP,"
-                        + " IF_TRSF_CD, SALES_UNIT, IF_LGCY_PROC_CD)"
-                        + " VALUES (?, ?, '02', 'R', ?, 'OWNER1', 'ISSUER01', ?, ?, 1, ?, 'SHPTYPE01', 'QLT01', ?, ?,"
-                        + " 'EA', 0, '00000000', ?, '01',"
-                        + " 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'R', 'BOX', 'R')",
-                        new BigDecimal(newId()), wrkId, c[0], today, issNo, item, boxQty, eaQty, prodDate);
+                String wrkId = newInboundWrkId(s, con);
+                String issNo = newInboundIssNo(s, con, LocalDateTime.now());
+                execute(con, need(s, "sql.in.insertM"),
+                        new BigDecimal(newId()), wrkId, partner, today, issNo, partnerName, today);
+                execute(con, need(s, "sql.in.insertD"),
+                        new BigDecimal(newId()), wrkId, partner, today, issNo, item, boxQty, eaQty, prodDate);
                 con.commit();
                 return new Order(wrkId, issNo);
             } catch (SQLException | RuntimeException ex) {
@@ -718,9 +714,8 @@ public class Monitor {
         }
 
         /** 출고 KEY: yyMMddHHmmssSSS 15자리 (INDI_NO 가 15자리). 출고 M/D 에 없는 값을 쓴다. */
-        static String newOutboundKey(Connection con) throws SQLException {
-            String sql = "SELECT (SELECT COUNT(*) FROM IFSCHEMA.TIF_OUTBOUND_M WHERE WRK_ID = ?)"
-                    + " + (SELECT COUNT(*) FROM IFSCHEMA.TIF_OUTBOUND_D WHERE WRK_ID = ?) FROM DUAL";
+        static String newOutboundKey(Properties s, Connection con) throws SQLException {
+            String sql = need(s, "sql.out.countWrkId");
             try (PreparedStatement ps = con.prepareStatement(sql)) {
                 ps.setQueryTimeout(60);
                 for (int attempt = 0; attempt < 10; attempt++) {
@@ -736,27 +731,18 @@ public class Monitor {
             throw new SQLException("WRK_ID 채번에 실패했습니다. 다시 시도하세요.");
         }
 
-        /** 출고(센터이고 PK01) M 1건과 D 1건을 한 트랜잭션으로 넣는다. WRK_ID 와 INDI_NO 는 같은 KEY. */
-        static Order insertOutbound(Connection con, String from, String to, String item, BigDecimal boxQty,
+        /** 출고(센터 이고) M 1건과 D 1건을 한 트랜잭션으로 넣는다. WRK_ID 와 INDI_NO 는 같은 KEY. */
+        static Order insertOutbound(Properties s, Connection con, String from, String to, String item, BigDecimal boxQty,
                                     BigDecimal eaQty, String outDate) throws SQLException {
-            String fromCode = CENTER_CODES.get(from)[0];
-            String[] dest = CENTER_CODES.get(to);
+            String fromCode = need(s, "center." + from + ".partner");
+            String dest = need(s, "center." + to + ".partner");
+            String destName = need(s, "center." + to + ".name");
             con.setAutoCommit(false);
             try {
-                String key = newOutboundKey(con);
-                execute(con, "INSERT INTO IFSCHEMA.TIF_OUTBOUND_M"
-                        + " (IF_GLBID, WRK_ID, INDI_DATE, INDI_NO, PK_TYP, INDIPART_CD, REPPART_CD, SCUST_CD,"
-                        + " BILL_CST_NM, SHIP_CST_NM, IF_PROC_REQ_CD, IF_PROC_CD, OWNER_ID, SALES_MAN, EDIT_DATE,"
-                        + " DATA_GB1, DAT_ST_CD, REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP)"
-                        + " VALUES (?, ?, ?, ?, 'PK01', ?, ?, ?, ?, ?, '02', 'R', '0000000', '담당자', '00000000',"
-                        + " '1', '01', 'IF', 'IF', SYSDATE, '127.0.0.1', 'IF', 'IF', SYSDATE, '127.0.0.1')",
-                        new BigDecimal(key), key, outDate, key, fromCode, dest[0], dest[0], dest[1], dest[1]);
-                execute(con, "INSERT INTO IFSCHEMA.TIF_OUTBOUND_D"
-                        + " (IF_GLBID, WRK_ID, INDI_DATE, INDI_NO, INDI_SEQ, INDIPART_CD, ITEM_CD, INDI_QTY, INDICNV_QTY,"
-                        + " USE_UNIT, IF_PROC_REQ_CD, IF_PROC_CD, OWNER_ID, ADJ_UCOST, INDI_AMT, ADD_AMT, DAT_TO, DAT_ST_CD,"
-                        + " REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP, SALES_UNIT)"
-                        + " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'EA', '02', 'R', '0000000', 0, 0, 0, 0, '01',"
-                        + " 'IF', 'IF', SYSDATE, '127.0.0.1', 'IF', 'IF', SYSDATE, '127.0.0.1', 'BOX')",
+                String key = newOutboundKey(s, con);
+                execute(con, need(s, "sql.out.insertM"),
+                        new BigDecimal(key), key, outDate, key, fromCode, dest, dest, destName, destName);
+                execute(con, need(s, "sql.out.insertD"),
                         new BigDecimal(key + "001"), key, outDate, new BigDecimal(key), fromCode, item, boxQty, eaQty);
                 con.commit();
                 return new Order(key, key);

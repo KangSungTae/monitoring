@@ -1,0 +1,81 @@
+# 주문생성하기 탭 설정 예시. orders.properties 로 복사해 실제 값을 넣는다 (테이블명·코드·주소는 가린 예시)
+# 여러 줄 값은 줄 끝에 \ 를 붙인다. \ 앞의 공백을 지우지 말 것.
+
+# 전송 서버. default.dev / default.test 는 상단 DB 가 개발 / 검증일 때 고를 서버
+servers=DEV,TEST
+server.DEV=https://dev.example.com
+server.TEST=https://test.example.com
+server.default.dev=DEV
+server.default.test=TEST
+api.path=/api/order/interface.api
+
+# 전송 본문. ${WRK_ID} 자리에 WRK_ID 가 들어간다
+send.body.in={"HEADER": {}, "BODY": {"COMPANY_CD": "0000000", "IO_DVSN_CD": "01", "IFID": "IF-IN", "WRK_ID": "${WRK_ID}"}}
+send.body.out={"HEADER": {}, "BODY": {"COMPANY_CD": "0000000", "IO_DVSN_CD": "02", "IFID": "IF-OUT", "WRK_ID": "${WRK_ID}"}}
+
+# 센터. partner/name 은 거래처코드/명, inboundName 이 있는 센터만 입고 생성 가능
+centers=000001,000002,000003
+center.default.from=000003
+center.default.to=000002
+center.000001.label=000001 센터A
+center.000001.partner=V0000001
+center.000001.name=센터A
+center.000002.label=000002 센터B
+center.000002.partner=V0000002
+center.000002.name=센터B
+center.000002.inboundName=센터B
+center.000003.label=000003 센터C
+center.000003.partner=V0000003
+center.000003.name=센터C
+center.000003.inboundName=센터C
+
+# 입고 ISS_NO 의 공장코드 3자리
+issno.plant=F00
+
+# 상품 1BOX 의 EA 수량. ? = 센터코드, 상품코드
+sql.eaQty.in=SELECT EA_QTY FROM MDSCHEMA.TB_PRODUCT_UNIT \
+    WHERE CENTER_CD = ? AND PROD_CD = ? AND PROD_UCD = 'BOX'
+sql.eaQty.out=SELECT EA_QTY FROM MDSCHEMA.TB_PRODUCT_UNIT \
+    WHERE CENTER_CD = ? AND PROD_CD = ? AND PROD_UCD = 'BOX' AND DAT_ST_CD = '01' AND COMPANY_CD = '0000000'
+
+# 입고. countWrkId ? = WRK_ID, WRK_ID / issNo ? = 앞자리%, 앞자리%
+sql.in.countWrkId=SELECT (SELECT COUNT(*) FROM IFSCHEMA.TIF_INBOUND_M WHERE WRK_ID = ?) \
+    + (SELECT COUNT(*) FROM IFSCHEMA.TIF_INBOUND_D WHERE WRK_ID = ?) FROM DUAL
+sql.in.issNo=SELECT ISS_NO FROM IFSCHEMA.TIF_INBOUND_M WHERE ISS_NO LIKE ? \
+    UNION ALL SELECT ISS_NO FROM IFSCHEMA.TIF_INBOUND_D WHERE ISS_NO LIKE ?
+# ? = IF_GLBID, WRK_ID, 거래처코드, 입고예정일, ISS_NO, 거래처명, 수정일
+sql.in.insertM=INSERT INTO IFSCHEMA.TIF_INBOUND_M \
+    (IF_GLBID, WRK_ID, IF_PROC_REQ_CD, IF_PROC_CD, REPPART_CD, OWNER_ID, ISSPART_CD, \
+    ISS_DATE, ISS_NO, CST_NM, PA_TYP, EDIT_DATE, DAT_ST_CD, \
+    REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP, \
+    IF_TRSF_CD, IF_LGCY_PROC_CD) \
+    VALUES (?, ?, '02', 'R', ?, 'OWNER1', 'ISSUER01', ?, ?, ?, 'PA01', ?, '01', \
+    'SYS', 'SYS', SYSDATE, '127.0.0.1', 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'R', 'R')
+# ? = IF_GLBID, WRK_ID, 거래처코드, 입고예정일, ISS_NO, 상품코드, BOX수량, EA수량, 제조일자
+sql.in.insertD=INSERT INTO IFSCHEMA.TIF_INBOUND_D \
+    (IF_GLBID, WRK_ID, IF_PROC_REQ_CD, IF_PROC_CD, REPPART_CD, OWNER_ID, ISSPART_CD, \
+    ISS_DATE, ISS_NO, ISS_SEQ, ITEM_CD, ITM_SHP_TYP, ITM_QLT_TYP, ISS_QTY, ISSCNV_QTY, \
+    USE_UNIT, PA_UNIT_PRICE, EDIT_DATE, PRODN_DE, DAT_ST_CD, \
+    REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP, \
+    IF_TRSF_CD, SALES_UNIT, IF_LGCY_PROC_CD) \
+    VALUES (?, ?, '02', 'R', ?, 'OWNER1', 'ISSUER01', ?, ?, 1, ?, 'SHPTYPE01', 'QLT01', ?, ?, \
+    'EA', 0, '00000000', ?, '01', \
+    'SYS', 'SYS', SYSDATE, '127.0.0.1', 'SYS', 'SYS', SYSDATE, '127.0.0.1', 'R', 'BOX', 'R')
+
+# 출고. countWrkId ? = WRK_ID, WRK_ID
+sql.out.countWrkId=SELECT (SELECT COUNT(*) FROM IFSCHEMA.TIF_OUTBOUND_M WHERE WRK_ID = ?) \
+    + (SELECT COUNT(*) FROM IFSCHEMA.TIF_OUTBOUND_D WHERE WRK_ID = ?) FROM DUAL
+# ? = IF_GLBID, WRK_ID, 출고일자, INDI_NO, 출발거래처, 도착거래처, 도착거래처, 도착명, 도착명
+sql.out.insertM=INSERT INTO IFSCHEMA.TIF_OUTBOUND_M \
+    (IF_GLBID, WRK_ID, INDI_DATE, INDI_NO, PK_TYP, INDIPART_CD, REPPART_CD, SCUST_CD, \
+    BILL_CST_NM, SHIP_CST_NM, IF_PROC_REQ_CD, IF_PROC_CD, OWNER_ID, SALES_MAN, EDIT_DATE, \
+    DATA_GB1, DAT_ST_CD, REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP) \
+    VALUES (?, ?, ?, ?, 'PK01', ?, ?, ?, ?, ?, '02', 'R', '0000000', '담당자', '00000000', \
+    '1', '01', 'IF', 'IF', SYSDATE, '127.0.0.1', 'IF', 'IF', SYSDATE, '127.0.0.1')
+# ? = IF_GLBID, WRK_ID, 출고일자, INDI_NO, 출발거래처, 상품코드, BOX수량, EA수량
+sql.out.insertD=INSERT INTO IFSCHEMA.TIF_OUTBOUND_D \
+    (IF_GLBID, WRK_ID, INDI_DATE, INDI_NO, INDI_SEQ, INDIPART_CD, ITEM_CD, INDI_QTY, INDICNV_QTY, \
+    USE_UNIT, IF_PROC_REQ_CD, IF_PROC_CD, OWNER_ID, ADJ_UCOST, INDI_AMT, ADD_AMT, DAT_TO, DAT_ST_CD, \
+    REGR_ID, REG_PGM_ID, REG_DT, REG_IP, UPDR_ID, UPD_PGM_ID, UPD_DT, UPD_IP, SALES_UNIT) \
+    VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'EA', '02', 'R', '0000000', 0, 0, 0, 0, '01', \
+    'IF', 'IF', SYSDATE, '127.0.0.1', 'IF', 'IF', SYSDATE, '127.0.0.1', 'BOX')
