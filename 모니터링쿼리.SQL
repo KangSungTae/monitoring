@@ -1,6 +1,6 @@
 /* 예시 쿼리: 장비(WCS) → WMS 인터페이스 실적 테이블들을 하나로 모아 최신순으로 보여준다.
    테이블·컬럼명은 예시입니다. 실제 환경에 맞게 바꿔 쓰세요.
-   TO_CHAR(REG_DT, 'YYMMDD') = '......' 조건은 프로그램이 조회일자로 자동 치환하므로 유지해야 합니다. */
+   TO_CHAR(REG_DT, 'YYYYMMDD') = '......' 조건은 프로그램이 조회일자로 자동 치환하므로 유지해야 합니다. */
 SELECT CASE WHEN A.IF_TYPE = 'OUT' AND A.STATUS = '01' THEN '출고 배치할당'
             WHEN A.IF_TYPE = 'OUT' AND A.STATUS = '04' THEN '출고 배치마감'
             WHEN A.IF_TYPE = 'PLT' THEN '팔레트 실적'
@@ -46,5 +46,5 @@ SELECT CASE WHEN A.IF_TYPE = 'OUT' AND A.STATUS = '01' THEN '출고 배치할당
             , ITEM_CD, NULL, DONE_QTY, NULL, LINE_NO
          FROM IF_LINE_STATUS
        ) A
- WHERE TO_CHAR(REG_DT, 'YYMMDD') = '000000'
+ WHERE TO_CHAR(REG_DT, 'YYYYMMDD') = '00000000'
  ORDER BY A.REG_DT DESC

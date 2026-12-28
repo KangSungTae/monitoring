@@ -23,9 +23,9 @@ import javax.swing.table.*;
 public class Monitor {
     static final DateTimeFormatter YYMMDD = DateTimeFormatter.ofPattern("yyMMdd");
     static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    /** SQL 의 TO_CHAR(REG_DT, 'YYMMDD') = '......' 조건에 조회일자를 반영한다. */
+    /** SQL 의 TO_CHAR(REG_DT, 'YYYYMMDD') = '......' 조건(별칭, 'YYMMDD' 형식 포함)에 조회일자를 반영한다. */
     static final Pattern DATE_COND = Pattern.compile(
-            "(TO_CHAR\\s*\\(\\s*REG_DT\\s*,\\s*'YYMMDD'\\s*\\)\\s*=\\s*')\\d{6}(')",
+            "(TO_CHAR\\s*\\(\\s*(?:\\w+\\.)?REG_DT\\s*,\\s*'((?:YY)?YYMMDD)'\\s*\\)\\s*=\\s*')(?:\\d{2})?\\d{6}(')",
             Pattern.CASE_INSENSITIVE);
     static final Path STORE = Paths.get("queries.properties");
 
@@ -58,7 +58,7 @@ public class Monitor {
         Monitor monitor = new Monitor(config);
         monitor.load();
         if (args.length > 0 && args[0].equals("--once")) {   // 창 없이 첫 SQL 1회 실행 (접속/쿼리 점검용)
-            Result r = query(monitor.config, monitor.defs.get(0).sql, LocalDate.now().format(YYMMDD));
+            Result r = query(monitor.config, monitor.defs.get(0).sql, LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE));
             System.out.println("columns: " + r.columns);
             System.out.println("rows: " + r.rows.size());
             return;
@@ -188,7 +188,8 @@ public class Monitor {
 
     static Result query(Properties config, String sqlText, String date) throws Exception {
         String sql = sqlText.replace("\uFEFF", "").trim().replaceAll(";\\s*$", "");
-        sql = DATE_COND.matcher(sql).replaceAll("$1" + date + "$2");
+        // date 는 YYYYMMDD. 조건의 형식이 YYMMDD 이면 뒤 6자리만 넣는다.
+        sql = DATE_COND.matcher(sql).replaceAll(m -> m.group(1) + (m.group(2).length() == 8 ? date : date.substring(2)) + m.group(3));
 
         try (Connection con = connect(config);
              Statement st = con.createStatement()) {
@@ -240,12 +241,12 @@ public class Monitor {
             left.setPreferredSize(new Dimension(240, 0));
 
             JPanel head = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-            head.add(new JLabel("SQL ID 이름"));
+            head.add(OrderPanel.roomy(new JLabel("SQL ID 이름")));
             nameField.setColumns(28);
             head.add(nameField);
-            head.add(new JLabel("실행주기"));
+            head.add(OrderPanel.roomy(new JLabel("실행주기")));
             head.add(minutesSpin);
-            head.add(new JLabel("분"));
+            head.add(OrderPanel.roomy(new JLabel("분")));
 
             sqlArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
             sqlArea.setTabSize(4);
@@ -257,7 +258,8 @@ public class Monitor {
             saveBtn.addActionListener(e -> onSave());
             delBtn.addActionListener(e -> onDelete());
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-            buttons.add(newBtn); buttons.add(saveBtn); buttons.add(delBtn); buttons.add(msg);
+            for (JButton b : new JButton[] {newBtn, saveBtn, delBtn}) buttons.add(OrderPanel.roomy(b));
+            buttons.add(msg);
 
             JPanel right = new JPanel(new BorderLayout(4, 4));
             right.add(head, BorderLayout.NORTH);
@@ -279,7 +281,7 @@ public class Monitor {
 
         private void say(String text, boolean error) {
             msg.setForeground(error ? Color.RED : new Color(0, 110, 0));
-            msg.setText(text);
+            msg.setText(text + "   ");   // 뒤 공백: 끝 글자 잘림 방지
         }
 
         private void onSave() {
@@ -779,7 +781,7 @@ public class Monitor {
         private final JComboBox<String> filterColumn = new JComboBox<>(new String[] {"전체"});
         private final JTextField filterField = new JTextField(18);
         private final JLabel filterCount = new JLabel();
-        private final JTextField dateField = new JTextField(7);
+        private final JTextField dateField = new JTextField(8);
         private final JCheckBox todayBox = new JCheckBox("오늘", true);
         private final JButton runButton = new JButton("수동 실행");
         private final JLabel status = new JLabel("대기 중");
@@ -793,17 +795,17 @@ public class Monitor {
             this.def = def;
 
             JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-            top.add(OrderPanel.roomy(new JLabel("조회일자(YYMMDD)")));
+            top.add(OrderPanel.roomy(new JLabel("조회일자(YYYYMMDD)")));
             top.add(dateField);
             top.add(todayBox);
             top.add(runButton);
             top.add(countdown);
 
-            dateField.setText(LocalDate.now().format(YYMMDD));
+            dateField.setText(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE));
             dateField.setEnabled(false);
             todayBox.addActionListener(e -> {
                 dateField.setEnabled(!todayBox.isSelected());
-                if (todayBox.isSelected()) dateField.setText(LocalDate.now().format(YYMMDD));
+                if (todayBox.isSelected()) dateField.setText(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE));
             });
             runButton.addActionListener(e -> refresh());
             dateField.addActionListener(e -> refresh());
@@ -1033,11 +1035,11 @@ public class Monitor {
         /** 자동/수동 실행 공통. 화면이 멈추지 않도록 별도 스레드에서 조회한다. */
         void refresh() {
             if (running) return;
-            if (todayBox.isSelected()) dateField.setText(LocalDate.now().format(YYMMDD));
+            if (todayBox.isSelected()) dateField.setText(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE));
             String date = dateField.getText().trim();
-            if (!date.matches("\\d{6}")) {
+            if (!OrderPanel.validDate(date)) {
                 status.setForeground(Color.RED);
-                status.setText("조회일자는 YYMMDD 6자리로 입력하세요.");
+                status.setText("조회일자는 YYYYMMDD 8자리 날짜로 입력하세요.");
                 resetTimer();
                 return;
             }
