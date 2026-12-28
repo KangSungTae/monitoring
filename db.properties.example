@@ -7,3 +7,8 @@ driver=com.tmax.tibero.jdbc.TbDriver
 sql.file=모니터링쿼리.SQL
 interval.seconds=300
 title=인터페이스 실적 모니터링
+
+# 선택: 개발 DB. 넣으면 화면 상단 'DB' 콤보에 '개발'이 생긴다 (위 접속은 '검증')
+# dev.url=jdbc:tibero:thin:@HOST:PORT:SID
+# dev.username=USER
+# dev.password=CHANGE_ME
